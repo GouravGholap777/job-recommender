@@ -1,4 +1,5 @@
-streamlit
-pandas
-scikit-learn
-pdfplumber
+streamlit (used in app.py)
+pandas (used in recommender.py and prepare_data.py)
+scikit-learn (used in recommender.py)
+pdfplumber (used in recommender.py)
+
