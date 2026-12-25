@@ -2,7 +2,7 @@
 
 Upload your resume and get matching jobs, along with the skills you have and the ones to learn next.
 
-**Live demo:** [gourav-job-recommender.streamlit.app](https://gourav-job-recommender.streamlit.app)
+**Live demo:** [career-ground-job-recommender.streamlit.app](https://career-ground-job-recommender.streamlit.app)
 
 ## ✨ Features
 - 📄 Reads text-based PDF resumes
