@@ -1,4 +1,5 @@
 import re
+from functools import lru_cache
 import pandas as pd
 import pdfplumber
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -92,7 +93,14 @@ def family(title):
 
 def extract_skills(text):
     text = " ".join(str(text).lower().split())
-    return {name for name, pattern in PATTERNS.items() if pattern.search(text)}
+    # The plain substring check is much faster than a regex, so it goes first
+    return {name for name, pattern in PATTERNS.items()
+            if (name not in SKILLS or any(a in text for a in SKILLS[name])) and pattern.search(text)}
+
+
+@lru_cache(maxsize=20000)
+def job_skills(text):
+    return frozenset(extract_skills(text))
 
 
 def years_needed(text):
@@ -110,7 +118,6 @@ def load_jobs(path="jobs.csv", limit=20000):
     df = pd.read_csv(path).rename(columns={"company_name": "company"})
     df = df.dropna(subset=["title", "description"])
     df = df.drop_duplicates(subset=["title", "description"])
-    df["title"] = df["title"].str.replace(r"[, -]+#?\d{5,}\b", "", regex=True).str.strip()
     if len(df) > limit:
         df = df.sample(limit, random_state=42)
     if "company" not in df:
@@ -118,6 +125,9 @@ def load_jobs(path="jobs.csv", limit=20000):
     df["company"] = df["company"].fillna("")
     df = df.reset_index(drop=True)
     df["years"] = df["description"].map(years_needed)
+    label = (df["title"] + " " + df["company"].astype(str)).str.lower()
+    df["unpaid"] = label.str.contains("volunteer|unpaid") | df["description"].str.lower().str.contains(
+        r"\bunpaid\b|volunteer (?:position|role|opportunity)")
     return df
 
 
@@ -125,6 +135,7 @@ def build_index(jobs):
     vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2),
                                  max_features=30000, sublinear_tf=True)
     matrix = vectorizer.fit_transform(jobs["title"] + " " + jobs["description"])
+    vectorizer.title_matrix_ = vectorizer.transform(jobs["title"])  # computed once, not per upload
     return vectorizer, matrix
 
 
@@ -136,14 +147,11 @@ def recommend(resume_text, jobs, vectorizer, matrix, top_n=5, level="Entry level
         allowed &= ~jobs["title"].str.lower().str.contains(rf"\b(?:{blocked})\b", regex=True)
 
     if not volunteer:
-        label = jobs["title"] + " " + jobs["company"].astype(str)
-        allowed &= ~label.str.lower().str.contains(r"volunteer|unpaid", regex=True)
-        allowed &= ~jobs["description"].str.lower().str.contains(
-            r"\bunpaid\b|volunteer (?:position|role|opportunity)", regex=True)
+        allowed &= ~jobs["unpaid"]
 
     query = vectorizer.transform([core_text(resume_text)])
     text_scores = cosine_similarity(query, matrix)[0]
-    title_scores = cosine_similarity(query, vectorizer.transform(jobs["title"]))[0]
+    title_scores = cosine_similarity(query, vectorizer.title_matrix_)[0]
     mine = extract_skills(resume_text)
 
     candidates = sorted(jobs.index[allowed], key=lambda i: text_scores[i] + title_scores[i],
@@ -153,10 +161,10 @@ def recommend(resume_text, jobs, vectorizer, matrix, top_n=5, level="Entry level
 
     results = []
     for i in candidates:
-        title_skills = extract_skills(jobs.at[i, "title"])
+        title_skills = job_skills(jobs.at[i, "title"])
         if any(n in title_skills and n not in mine for n in NICHE):
             continue
-        needed = extract_skills(jobs.at[i, "description"]) | title_skills
+        needed = job_skills(jobs.at[i, "description"]) | title_skills
         coverage = len(needed & mine) / (len(needed) + 2)  # +2: one shared skill is weak evidence
         score = (0.5 * coverage + 0.3 * text_scores[i] / best_text
                  + 0.2 * title_scores[i] / best_title)
